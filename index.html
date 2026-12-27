@@ -50,6 +50,8 @@ ol{margin:6px 0;padding-left:20px}ol li{margin:8px 0}
 <div class="seg"><select id="mode" aria-label="Рынок"><option value="linear">Фьючерсы USDT</option><option value="spot">Спот</option></select><select id="lev" aria-label="Плечо"><option value="1">Плечо 1x</option><option value="2">Плечо 2x</option><option value="3">Плечо 3x</option><option value="5">Плечо 5x</option></select></div>
 <input id="q" list="pairs" placeholder="BTCUSDT" autocomplete="off" aria-label="Торговая пара"><datalist id="pairs"></datalist>
 <button class="go" id="go" disabled>Анализировать</button><div class="chips" id="top"></div>
+<div class="card"><h3>Большая проверка стратегии на истории</h3><small>6 монет, 15-минутные свечи. Берёт текущие настройки и рынок. Идёт несколько минут, вкладку не закрывайте.</small>
+<div class="seg"><select id="bm" aria-label="Период"><option value="6">6 месяцев</option><option value="12">12 месяцев</option></select><button class="go" id="big" style="margin:0">Большая проверка</button></div><div id="bres"></div></div>
 <p id="msg" role="status"></p><div id="list"></div></section>
 
 <section id="t_pr" hidden><button class="go" id="scan">Сканер рынка: топ-30</button><div id="found"></div>
@@ -314,6 +316,60 @@ function renderPairs(){const box=$('pairs_list'),f=$('find').value.toUpperCase()
  sorted().filter(p=>p.includes(f)).slice(0,100).forEach(p=>{const t=all[p],ch=t.price24hPcnt*100||0,b=make('button',undefined,'pair'),r=make('span',fmt(t.lastPrice));
   r.append(make('small',pct(ch),ch<0?'down':'up'));b.append(make('span',p.slice(0,-4)+' / USDT'),r);b.onclick=()=>pick(p);box.append(b)})}
 $('find').oninput=renderPairs;
+
+/* Большая проверка */
+const COINS=['BTC','ETH','SOL','XRP','DOGE','TON'],SLIP=0.02;
+async function longCandles(sym,c_,from,progress){const rows=new Map();let end=Date.now();
+ while(end>from){let l,err;
+  for(let k=0;k<4&&!l;k++){try{l=await api(`/v5/market/kline?category=${c_}&symbol=${sym}&interval=15&limit=1000&end=${end}`)}catch(e){err=e;await new Promise(r=>setTimeout(r,1500*(k+1)))}if(bigStop)throw Error('стоп')}
+  if(!l)throw err;if(!l.length)break;l.forEach(x=>rows.set(+x[0],[...x.slice(1,5).map(Number),+x[0]]));
+  const min=Math.min(...l.map(x=>+x[0]));if(min>=end)break;end=min-1;progress(Math.min(100,(Date.now()-min)/(Date.now()-from)*100));
+  if(l.length<1000)break;await new Promise(r=>setTimeout(r,60))}
+ return[...rows.values()].filter(x=>x[4]>=from&&x[4]+9e5<=Date.now()).sort((a,b)=>a[4]-b[4])}
+function btcTrend(c){const cl=c.map(x=>x[3]),f=ema(cl,20),s=ema(cl,50);return new Map(c.map((x,i)=>[x[4],f[i]-s[i]]))}
+/* одна позиция на монету, вход по закрытию свечи пробоя, в спорной свече первым считается стоп */
+function backtest(c,btc,o){const up=signals(c),dn=o.fut?signals(c,-1):null,out=[];let i=96;
+ while(i<c.length-HOLD){const mk=btc.get(c[i][4]),d=up[i]&&mk>0?1:dn&&dn[i]&&mk<0?-1:0;if(!d){i++;continue}
+  const S=o.auto?Math.min(15,Math.max(.5,1.5*atr(c.slice(i-96,i+1)))):o.S,T=o.auto?S*1.7:o.T,e=c[i][3];let res=null,j=i+1;
+  for(;j<=i+HOLD;j++){const good=d>0?c[j][1]:c[j][2],bad=d>0?c[j][2]:c[j][1];
+   if(d*(bad/e-1)*100<=-S){res=-S;break}if(d*(good/e-1)*100>=T){res=T;break}}
+  if(res===null){j=i+HOLD;res=d*(c[j][3]/e-1)*100}
+  const cost=2*o.fee+2*SLIP+(o.fut?0.01*(j-i)/32:0);
+  out.push({d,t:c[i][4],end:c[j][4],r:res-cost,risk:S+cost});i=j+1}
+ return out}
+function stats(a){const n=a.length,sum=a.reduce((s,x)=>s+x.r,0);let run=0,streak=0,eq=0,peak=0,dd=0;
+ a.slice().sort((x,y)=>x.end-y.end).forEach(x=>{run=x.r<0?run+1:0;streak=Math.max(streak,run);eq+=x.r;peak=Math.max(peak,eq);dd=Math.max(dd,peak-eq)});
+ return{n,sum,avg:n?sum/n:0,win:n?a.filter(x=>x.r>0).length/n*100:0,streak,dd}}
+let bigStop=false,bigOn=false;
+$('big').onclick=async()=>{const b=$('big'),box=$('bres');if(bigOn){bigStop=true;return}
+ if(!['tgt','stp','dep','risk'].every(i=>+$(i).value>0)){box.textContent='Проверьте настройки.';return}
+ bigOn=true;bigStop=false;b.textContent='Остановить';box.innerHTML='';
+ const c_=cat,months=+$('bm').value,from=Date.now()-months*30.4*864e5,o={fut:c_==='linear',auto:$('sltp').value==='atr',T:+$('tgt').value,S:+$('stp').value,fee:+$('fee').value},D=+$('dep').value,R=+$('risk').value,L=o.fut?+$('lev').value:1;
+ const status=make('small','Загружаю…');box.append(status);const all_=[],per=[],missed=[];
+ try{let btcRaw;
+  for(const [k,name] of COINS.entries()){try{const c=await longCandles(name+'USDT',c_,from,p=>status.textContent=`${name}: монета ${k+1} из ${COINS.length}, загружено ${p.toFixed(0)}%`);
+    if(k===0)btcRaw=btcTrend(c);if(c.length<2000)throw Error('мало истории');
+    status.textContent=`${name}: считаю…`;await new Promise(r=>setTimeout(r,30));
+    const t=backtest(c,btcRaw,o);all_.push(...t);per.push({name,days:(c.at(-1)[4]-c[0][4])/864e5,...stats(t)})}
+   catch(e){if(bigStop||k===0)throw e;missed.push(name)}}
+  report(box,all_,per,missed,{from,months,o,D,R,L,c_})}
+ catch(e){box.innerHTML='';box.append(make('small',bigStop?'Проверка остановлена.':`Не получилось скачать историю (${e.message}). Нажмите ещё раз.`))}
+ bigOn=false;b.textContent='Большая проверка'};
+function report(box,a,per,missed,m){box.innerHTML='';const s=stats(a),mid=(m.from+Date.now())/2,h1=stats(a.filter(x=>x.t<mid)),h2=stats(a.filter(x=>x.t>=mid));
+ const money=a.reduce((z,x)=>z+Math.min(m.D*m.L,m.D*m.R/x.risk)*x.r/100,0);
+ const days=Math.max(...per.map(p=>p.days),1);
+ const [title,cls]=s.n<100?['Сделок слишком мало для вывода','']:s.avg<=0?['Стратегия в МИНУСЕ. Реальными деньгами не торговать','down']:h1.avg>0&&h2.avg>0?['Плюс в обеих половинах периода. Это не гарантия, проверьте на учебных сделках','up']:['Нестабильно: в одной половине периода минус','down'];
+ const sg=v=>(v>0?'+':'')+v.toFixed(3)+'%';
+ const lines=[`Рынок: ${m.c_==='linear'?'фьючерсы':'спот'}, ${m.months} мес., ${m.o.auto?'стоп и цель по волатильности':`цель ${m.o.T}%, стоп ${m.o.S}%`}`,
+  `Сделок: ${s.n} (около ${(s.n/days).toFixed(1)} в день на ${per.length} монет)`,`Прибыльных: ${s.win.toFixed(1)}%`,`В среднем на сделку: ${sg(s.avg)}`,
+  `Сумма по всем сделкам: ${pct(s.sum)}`,money<=-m.D?`При депозите ${m.D} USDT и риске ${m.R}% депозит был бы потерян полностью`:`Примерный итог при депозите ${m.D} USDT и риске ${m.R}%: ${money>0?'+':''}${money.toFixed(2)} USDT`,
+  `Худшая серия убытков подряд: ${s.streak}`,`Худшая просадка: ${s.dd.toFixed(1)}% (в сумме по сделкам)`,
+  `Первая половина: ${sg(h1.avg)} на сделку (${h1.n})`,`Вторая половина: ${sg(h2.avg)} на сделку (${h2.n})`,
+  `Лонги: ${sg(stats(a.filter(x=>x.d>0)).avg)}`,...(m.o.fut?[`Шорты: ${sg(stats(a.filter(x=>x.d<0)).avg)}`]:[]),
+  ...per.map(p=>`${p.name}: ${p.n} сделок, ${p.win.toFixed(0)}% прибыльных, ${sg(p.avg)} на сделку, ${p.days.toFixed(0)} дн.`),...(missed.length?['Не загрузились: '+missed.join(', ')]:[])];
+ box.append(make('div',title,'note '+cls));lines.forEach(l=>box.append(make('small',l)));
+ box.append(make('small',`Учтены комиссия, проскальзывание ${SLIP}% за сторону и примерный фандинг. Примерный итог не учитывает минимальный размер ордера и то, что сделки по разным монетам идут одновременно.`));
+ const c=make('button','Скопировать результат','go alt');c.onclick=()=>copy(title+'\n'+lines.join('\n'),c);box.append(c)}
 
 /* Запуск */
 async function start(){const c_=cat;$('msg').textContent='Загружаю пары…';
