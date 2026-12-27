@@ -37,6 +37,11 @@ a{color:var(--acc2);display:block;padding:7px 0;text-decoration:none}a.down{colo
 nav{position:fixed;left:0;right:0;bottom:0;max-width:560px;margin:auto;display:flex;gap:6px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#0d1122ee;backdrop-filter:blur(12px);border-top:1px solid var(--line)}
 nav button{flex:1;padding:12px 2px;border:0;border-radius:13px;background:none;font-weight:700;font-size:13px;color:var(--mut)}nav button[aria-current=true]{background:var(--acc);color:#08081a}
 [hidden]{display:none!important}
+.cv{display:block;width:100%;height:340px;touch-action:pan-y;cursor:crosshair;user-select:none}
+.tb{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.tb .mini[aria-pressed=true]{background:var(--acc);color:#08081a}
+.info{min-height:36px;font-variant-numeric:tabular-nums}
+ol{margin:6px 0;padding-left:20px}ol li{margin:8px 0}
+.note{border-left:4px solid var(--warn);padding:8px 12px;background:#ffc85714;border-radius:10px;margin:8px 0}
 </style></head><body>
 <header><h1>Лесенка</h1><span class="live" id="live">подключаюсь…</span></header>
 <small>Сигналы по крипте на Bybit. Настоящие ордера вы ставите сами.</small>
@@ -53,6 +58,7 @@ nav button{flex:1;padding:12px 2px;border:0;border-radius:13px;background:none;f
 <section id="t_tr" hidden><div id="journal"></div></section>
 
 <section id="t_set" hidden><div class="card"><h3>Бюджет и риск</h3><div class="grid">
+<label style="grid-column:1/-1">Как ставить стоп и цель<select id="sltp"><option value="fix">Фиксированные проценты (ниже)</option><option value="atr">По волатильности монеты</option></select></label>
 <label>Депозит, USDT<input id="dep" type="number" inputmode="decimal" value="100"></label>
 <label>Риск на сделку, %<input id="risk" type="number" inputmode="decimal" value="1"></label>
 <label>Цель, %<input id="tgt" type="number" inputmode="decimal" value="1.7"></label>
@@ -84,7 +90,7 @@ async function candles(sym,pages=3,c=cat){
  const rows=new Map();let end='';
  for(let p=0;p<pages;p++){
   const l=await api(`/v5/market/kline?category=${c}&symbol=${sym}&interval=15&limit=1000${end}`);if(!l.length)break;
-  l.forEach(x=>rows.set(+x[0],x.slice(1,5).map(Number)));
+  l.forEach(x=>rows.set(+x[0],[...x.slice(1,5).map(Number),+x[0]]));
   end='&end='+(Math.min(...l.map(x=>+x[0]))-1);if(l.length<1000)break}
  const out=[...rows].sort((a,b)=>a[0]-b[0]).filter(x=>x[0]+9e5<=Date.now()).map(x=>x[1]);
  if(out.length<200)throw Error('мало истории по этой паре');return out}
@@ -113,12 +119,12 @@ const atr=c=>{const a=c.slice(-97);let s=0;for(let i=1;i<a.length;i++)s+=Math.ma
 
 const WHY={'Сканер':'Нет пробоя: последняя 15-минутная свеча не вышла за уровень 4 часов.','Тренд монеты':'Монета движется против сделки.','Рынок (BTC)':'Биткоин движется против сделки.','Ликвидность':'Монетой мало торгуют или большой спред.','История':'В прошлом такие входы не давали плюс, или их было слишком мало.','Машина времени':'Симуляция в среднем показывает убыток.','Бюджет':'Позиция меньше 5 USDT.','Риск':'Прибыль меньше риска или ликвидация слишком близко.'};
 function side(c,t,btc,d){
- const [D,R,T,S,F]=IDS.map(i=>+$(i).value),fut=cat==='linear',L=fut?+$('lev').value:1;
+ const [D,R,T0,S0,F]=IDS.map(i=>+$(i).value),auto=$('sltp').value==='atr',vola=atr(c),S=auto?+Math.min(15,Math.max(.5,1.5*vola)).toFixed(2):S0,T=auto?+(S*1.7).toFixed(2):T0,fut=cat==='linear',L=fut?+$('lev').value:1;
  const fund=fut?(+t.fundingRate||0)*100*24/(+t.fundingIntervalHour||8):0,cost=2*F+d*fund;
  const p=+t.lastPrice,sig=signals(c,d),h=history(c,sig,T,S,cost,d),n=h.length,avg=n?h.reduce((a,x)=>a+x,0)/n:0,m=simulate(c,T,S,cost,d);
  const cl=c.map(x=>x[3]),f=ema(cl,20),s=ema(cl,50),ok=d*(f.at(-1)-s.at(-1))>0,mk=d*(ema(btc,20).at(-1)-ema(btc,50).at(-1))>0;
  const size=Math.min(D*L,D*R/(S+cost)),rr=(T-cost)/(S+cost),vol=+t.turnover24h,spread=(t.ask1Price-t.bid1Price)/p*100;
- const liquid=vol>1e6&&spread<0.2,liq=100/L-1,risk=rr>=1&&(L===1||S<liq/2),money_ok=size>=5,edge=n>=20&&avg>0&&m.avg>0,now=sig.at(-1),go=now&&ok&&mk&&liquid&&risk&&money_ok&&edge;
+ const liquid=vol>1e6&&spread<0.2,liq=100/L-1,risk=rr>=1&&(L===1||S<liq/2),money_ok=size>=5,edge=n>=20&&avg>0&&m.avg>0,now=sig.at(-1),near=Math.abs(p/cl.at(-1)-1)<0.005,go=now&&near&&ok&&mk&&liquid&&risk&&money_ok&&edge;
  const level=d>0?Math.max(...c.slice(-16).map(x=>x[1])):Math.min(...c.slice(-16).map(x=>x[2])),name=d>0?'лонг':'шорт';
  const tools=[
  ['Сканер',now,now?'есть пробой 4-часового уровня':'пробоя нет'],
@@ -130,16 +136,73 @@ function side(c,t,btc,d){
  ['Бюджет',money_ok,`позиция ${size.toFixed(2)} USDT`+(fut?`, маржа ${(size/L).toFixed(2)} при ${L}x`:'')],
  ['Риск',risk,`прибыль к убытку ${rr.toFixed(2)}, потеря на стопе около ${(size*(S+cost)/100).toFixed(2)} USDT`+(L>1?`, ликвидация примерно ${fmt(p*(1-d*liq/100))}`:'')+(fut?`, фандинг за сутки ${pct(d*fund)} расхода`:'')]];
  const bad=!liquid||!risk||!money_ok||!edge;
- return{tools,verdict:bad?['Не входить','down']:go?['Можно рассмотреть '+name,'up']:['Ждать ('+name+')',''],p,size,tp:p*(1+d*T/100),sl:p*(1-d*S/100),d,h,level,cost,T,S,score:(go?1000:0)+(edge?100:0)+m.avg}}
+ const live_=now&&near,entry=live_?p:level,tp=entry*(1+d*T/100),sl=entry*(1-d*S/100);
+ return{tools,verdict:bad?['Не входить','down']:go?['Можно рассмотреть '+name,'up']:['Ждать ('+name+')',''],p,size,entry,live:live_,now,auto,vola,tp,sl,d,h,level,cost,T,S,score:(go?1000:0)+(edge?100:0)+m.avg}}
 
-function chart(c,a){
- const v=c.slice(-70),cl=c.map(x=>x[3]),f=ema(cl,20).slice(-70),s=ema(cl,50).slice(-70);
- const hi=Math.max(a.tp,a.sl,...f,...s,...v.map(x=>x[1])),lo=Math.min(a.tp,a.sl,...f,...s,...v.map(x=>x[2])),W=520,H=260,y=p=>8+(hi-p)/(hi-lo||1)*(H-16),x=i=>i*6.6+4;
- let o=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="График цены">`;
- v.forEach((k,i)=>{const col=k[3]>=k[0]?'#2ee6a6':'#ff5d7d';o+=`<path d="M${x(i)} ${y(k[1])}V${y(k[2])}" stroke="${col}"/><rect x="${x(i)-2.3}" y="${Math.min(y(k[0]),y(k[3]))}" width="4.6" height="${Math.max(1,Math.abs(y(k[0])-y(k[3])))}" fill="${col}"/>`});
- [[f,'#8b7bff'],[s,'#ffc857']].forEach(([l,col])=>o+=`<polyline fill="none" stroke="${col}" stroke-width="1.6" points="${l.map((p,i)=>x(i)+','+y(p)).join(' ')}"/>`);
- [[a.tp,'#2ee6a6','TP'],[a.p,'#eef1ff','вход'],[a.sl,'#ff5d7d','SL']].forEach(([p,col,n])=>o+=`<path d="M0 ${y(p)}H${W}" stroke="${col}" stroke-dasharray="5 4"/><text x="${W-4}" y="${y(p)-4}" fill="${col}" font-size="13" text-anchor="end">${n}</text>`);
- return o+'</svg>'}
+let chartRef=null;
+function makeChart(box,sym,c_,first,a){
+ const el=make('div',undefined,'card');el.append(make('h3','График (можно двигать и приближать)'));
+ const tb=make('div',undefined,'tb'),info=make('small','','info'),cv=make('canvas',undefined,'cv');cv.setAttribute('aria-label','Интерактивный график цены');
+ el.append(tb,info,cv,make('small','Тяните график, чтобы смотреть историю. Колесо мыши или два пальца меняют масштаб. Наведите или нажмите на свечу, чтобы увидеть цены. Фиолетовая линия: EMA 20, жёлтая: EMA 50. Пунктир: план сделки.'));box.append(el);
+ let tf='15',data=[],f=[],s=[],count=70,off=0,cur=null,price=a.p,busy=false;
+ const set=d=>{data=d;const cl=d.map(x=>x[3]);f=ema(cl,20);s=ema(cl,50)};
+ const when=t=>new Date(t).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+ const clamp=()=>{count=Math.max(20,Math.min(count,Math.min(300,data.length)));off=Math.max(0,Math.min(off,data.length-count))};
+ let geo;
+ function draw(){
+  clamp();const W=cv.clientWidth,H=cv.clientHeight;if(!W||!data.length)return;const r=devicePixelRatio||1;cv.width=W*r;cv.height=H*r;const g=cv.getContext('2d');g.scale(r,r);
+  const end=data.length-Math.round(off),from=end-Math.round(count),v=data.slice(from,end),n=v.length,PW=W-66,PH=H-20,step=PW/n;
+  const lv=[[a.tp,'#2ee6a6','TP'],[a.entry,'#eef1ff','Вход'],[a.sl,'#ff5d7d','SL']],vals=[...v.map(x=>x[1]),...v.map(x=>x[2]),...(off<1?lv.map(x=>x[0]):[])];
+  let hi=Math.max(...vals),lo=Math.min(...vals);const pad=(hi-lo)*.07||hi*.01;hi+=pad;lo-=pad;
+  const y=p=>(hi-p)/(hi-lo)*PH,x=i=>i*step+step/2;geo={from,n,step,hi,lo,PH};
+  g.font='11px system-ui';g.textBaseline='middle';
+  for(let k=0;k<=4;k++){const p=lo+(hi-lo)*k/4;g.strokeStyle='#ffffff12';g.beginPath();g.moveTo(0,y(p));g.lineTo(PW,y(p));g.stroke()}
+  v.forEach((k,i)=>{const col=k[3]>=k[0]?'#2ee6a6':'#ff5d7d',w=Math.max(1,step*.65);g.strokeStyle=g.fillStyle=col;g.beginPath();g.moveTo(x(i),y(k[1]));g.lineTo(x(i),y(k[2]));g.stroke();g.fillRect(x(i)-w/2,Math.min(y(k[0]),y(k[3])),w,Math.max(1,Math.abs(y(k[0])-y(k[3]))))});
+  g.save();g.beginPath();g.rect(0,0,PW,PH);g.clip();
+  [[f,'#8b7bff'],[s,'#ffc857']].forEach(([l,col])=>{g.strokeStyle=col;g.lineWidth=1.6;g.beginPath();v.forEach((_,i)=>i?g.lineTo(x(i),y(l[from+i])):g.moveTo(x(i),y(l[from+i])));g.stroke()});g.restore();g.lineWidth=1;
+  const tags=[...lv,[price,'#35d0ff','Цена']].filter(t=>t[0]<=hi&&t[0]>=lo).map(([p,col,name])=>({p,col,name,y:y(p)})).sort((m,q)=>m.y-q.y);
+  tags.forEach(t=>{g.strokeStyle=t.col;g.setLineDash(t.name==='Цена'?[2,3]:[6,4]);g.beginPath();g.moveTo(0,t.y);g.lineTo(PW,t.y);g.stroke()});g.setLineDash([]);
+  tags.forEach((t,i)=>t.ly=Math.max(t.y,i?tags[i-1].ly+27:13));let lim=PH-13;for(let i=tags.length-1;i>=0;i--){tags[i].ly=Math.min(tags[i].ly,lim);lim=tags[i].ly-27}
+  tags.forEach(t=>{g.fillStyle=t.col;g.fillRect(PW+2,t.ly-13,64,26);g.fillStyle='#080b16';g.fillText(t.name,PW+5,t.ly-6);g.fillText(fmt(t.p),PW+5,t.ly+6)});
+  g.fillStyle='#8d96b8';[0,Math.floor(n/2),n-1].forEach((i,k)=>{g.textAlign=['left','center','right'][k];g.fillText(when(v[i][4]),k===0?0:k===2?PW:x(i),H-8)});g.textAlign='left';
+  const i=cur===null?n-1:Math.max(0,Math.min(n-1,Math.floor(cur.x/step))),k=v[i];
+  info.textContent=`${when(k[4])} · откр ${fmt(k[0])} · макс ${fmt(k[1])} · мин ${fmt(k[2])} · закр ${fmt(k[3])} (${pct((k[3]/k[0]-1)*100)})`;
+  if(cur){g.strokeStyle='#ffffff66';g.setLineDash([3,3]);g.beginPath();g.moveTo(x(i),0);g.lineTo(x(i),PH);g.moveTo(0,cur.y);g.lineTo(PW,cur.y);g.stroke();g.setLineDash([]);
+   if(cur.y<PH){g.fillStyle='#eef1ff';g.fillRect(PW+2,cur.y-8,64,16);g.fillStyle='#080b16';g.fillText(fmt(hi-cur.y/PH*(hi-lo)),PW+5,cur.y)}}
+ }
+ const zoom=k=>{count*=k;draw()};
+ const btn=(t,fn)=>{const b=make('button',t,'mini');b.onclick=()=>fn(b);tb.append(b);return b};
+ const tfs=[['5','5 мин'],['15','15 мин'],['60','1 час'],['240','4 часа']].map(([v,t])=>{const b=btn(t,async()=>{if(busy||v===tf)return;busy=true;info.textContent='Загружаю…';
+  try{const d=await chartData(sym,c_,v,1000);tf=v;set(d);off=0;cur=null;tfs.forEach(q=>q.setAttribute('aria-pressed',q===b));draw()}catch(e){info.textContent='Не удалось загрузить этот таймфрейм.'}busy=false});b.setAttribute('aria-pressed',v===tf);return b});
+ btn('+',()=>zoom(.7));btn('−',()=>zoom(1.4));btn('К текущей',()=>{off=0;count=70;cur=null;draw()});
+ const pts=new Map();let drag=null,pinch=0;
+ const pos=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
+ cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,pos(e));cur=pos(e);drag={x:cur.x,off};if(pts.size===2){const[p,q]=[...pts.values()];pinch=Math.hypot(p.x-q.x,p.y-q.y);drag=null}draw()};
+ cv.onpointermove=e=>{const p=pos(e);if(pts.has(e.pointerId))pts.set(e.pointerId,p);
+  if(pts.size===2){const[m,q]=[...pts.values()],d=Math.hypot(m.x-q.x,m.y-q.y);if(d&&pinch){count*=pinch/d;pinch=d}}else{cur=p;if(drag&&geo)off=drag.off+(p.x-drag.x)/geo.step}draw()};
+ cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);drag=null};
+ cv.onpointerleave=e=>{if(e.pointerType==='mouse'){cur=null;draw()}};
+ cv.addEventListener('wheel',e=>{e.preventDefault();zoom(e.deltaY>0?1.15:.87)},{passive:false});
+ set(first);
+ const ref={el,draw,async refresh(){if(busy||!el.isConnected||document.hidden)return;const t=tf;try{const d=await chartData(sym,c_,t,2);if(t!==tf||!d.length)return;
+   const m=new Map(data.map(k=>[k[4],k]));let added=0;d.forEach(k=>{if(!m.has(k[4]))added++;m.set(k[4],k)});if(off>0)off+=added;set([...m.values()].sort((p,q)=>p[4]-q[4]));price=d.at(-1)[3];draw()}catch(e){}}};
+ chartRef=ref;requestAnimationFrame(draw);return ref}
+async function chartData(sym,c_,tf,limit){const l=await api(`/v5/market/kline?category=${c_}&symbol=${sym}&interval=${tf}&limit=${limit}`);return l.map(x=>[...x.slice(1,5).map(Number),+x[0]]).sort((a,b)=>a[4]-b[4])}
+setInterval(()=>chartRef&&chartRef.refresh(),10000);addEventListener('resize',()=>chartRef&&chartRef.el.isConnected&&chartRef.draw());
+
+function planCard(a){
+ const L=cat==='linear'?+$('lev').value:1,up=a.d>0,win=a.size*(a.T-a.cost)/100,loss=a.size*(a.S+a.cost)/100,dist=(a.level/a.p-1)*100;
+ const stop=a.verdict[1]==='down';
+ return`<div class="card"><h3>План по шагам: ${up?'лонг (ставка на рост)':'шорт (ставка на падение)'}</h3>
+ ${stop?'<div class="note">Сейчас вердикт «Не входить». Уровни ниже только для наблюдения и учёбы.</div>':''}
+ <ol><li>${a.live?`Пробой уже есть на последней закрытой свече. Точка входа: текущая цена около <b>${fmt(a.entry)}</b>.`:`<b>Пока не входить.</b> Ждите, пока 15-минутная свеча <b>закроется</b> ${up?'выше':'ниже'} <b>${fmt(a.level)}</b> (${pct(dist)} от текущей цены ${fmt(a.p)}). Одного касания мало.`}</li>
+ <li>После входа сразу поставьте стоп-лосс <b>${fmt(a.sl)}</b> и тейк-профит <b>${fmt(a.tp)}</b>.</li>
+ <li>Объём позиции: <b>${a.size.toFixed(2)} USDT</b>${cat==='linear'?`, маржа ${(a.size/L).toFixed(2)} USDT при ${L}x`:''}.</li>
+ <li>Если за 24 часа не сработал ни стоп, ни цель, закройте сделку (так же считает проверка на истории).</li>
+ ${a.live?'':'<li>Уровень меняется с каждой свечой, поэтому перед входом нажмите «Анализировать» заново. Если после входа цена другая, пересчитайте стоп и цель от неё.</li>'}</ol>
+ <div class="step up"><span>Тейк-профит (${up?'+':'−'}${a.T}% от входа)</span><span>${fmt(a.tp)}</span></div><div class="step"><span>${a.live?'Вход':'Вход (после пробоя)'}</span><span>${fmt(a.entry)}</span></div><div class="step down"><span>Стоп-лосс (${up?'−':'+'}${a.S}% от входа)</span><span>${fmt(a.sl)}</span></div>
+ <div class="stats"><div><small>Если цель</small><b class="up">+${win.toFixed(2)}</b></div><div><small>Если стоп</small><b class="down">−${loss.toFixed(2)}</b></div><div><small>Цена сейчас</small><b>${fmt(a.p)}</b></div></div><small>Суммы в USDT с учётом комиссии${cat==='linear'?' и фандинга за сутки':''}, без проскальзывания.</small>
+ <small>Средний ход 15-минутной свечи: ${a.vola.toFixed(2)}%. ${a.auto?'Стоп и цель рассчитаны по волатильности.':a.S<a.vola*1.5?'<b>Стоп слишком близко к обычным колебаниям, его легко выбьет случайно.</b> В «Настройках» можно включить расчёт по волатильности.':''}</small></div>`}
 function curve(h){if(!h.length)return'';let s=0;const e=[0,...h.map(x=>s+=x)],hi=Math.max(...e),lo=Math.min(...e),pt=e.map((v,i)=>`${i/(e.length-1)*520},${6+(hi-v)/(hi-lo||1)*68}`).join(' ');
  return`<svg viewBox="0 0 520 80" role="img" aria-label="Итог по истории"><polyline fill="none" stroke="${s>=0?'#2ee6a6':'#ff5d7d'}" stroke-width="2.5" points="${pt}"/></svg>`}
 
@@ -151,21 +214,19 @@ async function run(){
  $('go').disabled=true;$('msg').textContent='Анализирую '+q+'…';
  try{await load();const c=await candles(q),btc=(await candles('BTCUSDT')).map(x=>x[3]);if(id!==run_id)return;
   const t=all[q],A=side(c,t,btc,1),B=cat==='linear'?side(c,t,btc,-1):null,a=B&&B.score>A.score?B:A;
-  const box=make('div'),good=a.tools.filter(x=>x[1]).length,ch=t.price24hPcnt*100||0,vol=atr(c);
+  const box=make('div'),good=a.tools.filter(x=>x[1]).length,ch=t.price24hPcnt*100||0,c_=cat;
   const wins=a.h.filter(x=>x>0).length,total=a.h.reduce((s,x)=>s+x,0);
   box.innerHTML=`<div class="card hero ${a.verdict[1]}"><div><small>${q} · ${fmt(a.p)} · <span class="${ch<0?'down':'up'}">${pct(ch)} за 24 ч</span></small><div class="big">${a.verdict[0]}</div><small>Пройдено проверок: ${good} из ${a.tools.length}</small></div><div class="ring" style="--v:${good/a.tools.length*100}"><b>${good}/${a.tools.length}</b></div></div>
-  <div class="card"><h3>График 15 минут</h3>${chart(c,a)}<small>Фиолетовая: EMA 20, жёлтая: EMA 50</small></div>
-  <div class="card"><h3>Вход и выход</h3><p>${a.d>0?'Сигнал входа: свеча 15 мин закроется выше':'Сигнал входа: свеча 15 мин закроется ниже'} <b>${fmt(a.level)}</b></p>
-  <div class="step up"><span>Тейк-профит (${a.d>0?'+':'−'}${a.T}%)</span><span>${fmt(a.tp)}</span></div><div class="step"><span>Цена сейчас</span><span>${fmt(a.p)}</span></div><div class="step down"><span>Стоп-лосс (${a.d>0?'−':'+'}${a.S}%)</span><span>${fmt(a.sl)}</span></div><small>Средний ход свечи: ${vol.toFixed(2)}%.${a.S<vol*1.5?' Стоп близко к обычному шуму, его может выбить случайно.':''}</small></div>
+  <div id="chart_slot"></div>${planCard(a)}
   <div class="card"><h3>Что делать</h3><p>${a.verdict[1]==='up'?'Сначала откройте учебную сделку с этими уровнями.':a.verdict[1]==='down'?'Не открывать сделку по этой паре. Посмотрите другую или проверьте позже.':'Пока не входить. Проверьте снова через 15–30 минут.'}</p>${a.tools.filter(x=>!x[1]).map(x=>`<small>• ${WHY[x[0]]}</small>`).join('')||'<small>Все проверки пройдены, но это не гарантия прибыли.</small>'}</div>
   <div class="card"><h3>Инструменты проверки</h3>${a.tools.map(x=>`<div class="tool"><i class="${x[1]?'up':'down'}">${x[1]?'✓':'✕'}</i><div><b>${x[0]}</b><small>${x[2]}</small></div></div>`).join('')}</div>
   <div class="card"><h3>Проверка на истории</h3><div class="stats"><div><small>Сделок</small><b>${a.h.length}</b></div><div><small>В плюс</small><b>${a.h.length?(wins/a.h.length*100).toFixed(0):0}%</b></div><div><small>Сумма</small><b class="${total<0?'down':'up'}">${pct(total)}</b></div></div>${curve(a.h)}</div>`;
   const btn=(text,cls,fn)=>{const b=make('button',text,cls);b.onclick=()=>fn(b);box.append(b)};
   extra(q,box);
-  btn('Открыть учебную сделку','go',b=>open_(q,a,b));
-  btn('Следить за ценой','go alt',b=>{addAlert(q,a);b.textContent='Слежу за TP и SL (пока страница открыта)';b.disabled=true});
-  btn('Скопировать план','go alt',b=>copy(`${q}: ${a.verdict[0]}. Вход ${fmt(a.p)}, позиция ${a.size.toFixed(2)} USDT, тейк-профит ${fmt(a.tp)}, стоп-лосс ${fmt(a.sl)}`,b));
-  $('list').append(box);$('msg').textContent='Это расчёт по прошлым ценам, а не прогноз.';
+  btn('Открыть учебную сделку по текущей цене','go',b=>open_(q,a,b));
+  btn(a.live?'Следить за TP и SL':'Сообщить о пробое','go alt',b=>{addAlert(q,a);b.textContent='Слежу (пока страница открыта)';b.disabled=true});
+  btn('Скопировать план','go alt',b=>copy(`${q}: ${a.verdict[0]}. ${a.live?'Вход '+fmt(a.entry):'Вход только после закрытия свечи 15м '+(a.d>0?'выше ':'ниже ')+fmt(a.level)}, позиция ${a.size.toFixed(2)} USDT, тейк-профит ${fmt(a.tp)}, стоп-лосс ${fmt(a.sl)}`,b));
+  $('list').append(box);makeChart(box.querySelector('#chart_slot'),q,c_,c,a);$('msg').textContent='Это расчёт по прошлым ценам, а не прогноз.';
  }catch(e){if(id===run_id)fail(e)}
  finally{if(id===run_id)$('go').disabled=false}}
 async function copy(text,b){let ok=false;try{await navigator.clipboard.writeText(text);ok=true}catch(e){const t=make('textarea',text);document.body.append(t);t.select();try{ok=document.execCommand('copy')}catch(_){}t.remove()}b.textContent=ok?'Скопировано':'Не удалось скопировать'}
@@ -197,7 +258,7 @@ function open_(q,a,b){const j=get(),today=day(Date.now());
  if(n>=+$('maxn').value||loss>=$('dep').value*$('maxl').value/100){b.textContent='Дневной лимит достигнут. На сегодня всё.';return}
  if(a.size<5){b.textContent='Позиция меньше 5 USDT: проверьте депозит и риск';return}
  if(a.verdict[1]!=='up'&&!b.dataset.sure){b.dataset.sure=1;b.textContent='Сигнала нет. Нажмите ещё раз, чтобы открыть для тренировки';return}
- j.push({q,cat,d:a.d,p:a.p,tp:a.tp,sl:a.sl,size:a.size,fee:+$('fee').value,t:Date.now()});put(j);b.textContent='Учебная сделка открыта';b.disabled=true}
+ j.push({q,cat,d:a.d,p:a.p,tp:a.p*(1+a.d*a.T/100),sl:a.p*(1-a.d*a.S/100),size:a.size,fee:+$('fee').value,t:Date.now()});put(j);b.textContent='Учебная сделка открыта';b.disabled=true}
 async function check(b){b.disabled=true;b.textContent='Проверяю…';const j=get(),step=3e5*1000;let err=0;
  for(const x of j.filter(x=>x.res===undefined))try{
   outer:for(let from=x.t;from<Date.now();from+=step){
@@ -213,11 +274,15 @@ let audio;
 function beep(){try{const o=audio.createOscillator();o.connect(audio.destination);o.frequency.value=880;o.start();o.stop(audio.currentTime+.6)}catch(e){}}
 const alerts=()=>store.get('l_al',[]);
 function addAlert(q,a){try{audio=audio||new(window.AudioContext||window.webkitAudioContext)()}catch(e){}
- const l=alerts().filter(x=>!(x.q===q&&x.cat===cat));l.push({q,cat,d:a.d,tp:a.tp,sl:a.sl});store.set('l_al',l);draw()}
+ const l=alerts().filter(x=>!(x.q===q&&x.cat===cat));l.push({q,cat,d:a.d,tp:a.tp,sl:a.sl,level:a.live?null:a.level,t:Date.now()});store.set('l_al',l);draw()}
 async function watch(){const l=alerts().filter(x=>!x.hit);if(!l.length)return;const m={};
  for(const c of new Set(l.map(x=>x.cat)))try{m[c]=await tickers(c)}catch(e){}
+ const closes={};
+ for(const x of l.filter(x=>x.level))try{const d=await chartData(x.q,x.cat,'15',3);closes[x.cat+x.q]=d.filter(k=>k[4]+9e5<=Date.now()&&k[4]+9e5>x.t)}catch(e){}
  const cur=alerts();let changed=false;
- cur.forEach(x=>{const t=m[x.cat]?.[x.q];if(x.hit||!t)return;const p=+t.lastPrice,win=x.d*(p-x.tp)>=0;
+ cur.forEach(x=>{if(x.level){const k=!x.hit&&(closes[x.cat+x.q]||[]).find(k=>x.d*(k[3]-x.level)>0);
+   if(k){x.hit='Пробой: свеча закрылась на '+fmt(k[3])+'. Сделайте анализ заново';changed=true;navigator.vibrate?.(500);beep();$('msg').textContent=x.q+'. '+x.hit}return}
+  const t=m[x.cat]?.[x.q];if(x.hit||!t)return;const p=+t.lastPrice,win=x.d*(p-x.tp)>=0;
   if(win||x.d*(p-x.sl)<=0){x.hit=(win?'Цель достигнута: ':'Сработал стоп: ')+fmt(p);changed=true;navigator.vibrate?.(500);beep();$('msg').textContent=x.q+'. '+x.hit}});
  if(changed){store.set('l_al',cur);draw()}}
 setInterval(watch,20000);
@@ -231,7 +296,7 @@ function draw(){const j=get(),box=$('journal');box.innerHTML='';
  const jm=make('small');jm.id='jmsg';
  if(j.some(x=>x.res===undefined)){const b=make('button','Проверить открытые','go');b.onclick=()=>check(b);box.append(b)}
  box.append(jm);
- const al=alerts();if(al.length){const a=card(box,'Оповещения');al.forEach(x=>{const row=a('');row.className='row';const info=make('div');info.append(make('b',x.q),make('small',x.hit||`жду TP ${fmt(x.tp)} или SL ${fmt(x.sl)}`));const b=make('button','Убрать','mini');b.onclick=()=>{store.set('l_al',alerts().filter(y=>!(y.q===x.q&&y.cat===x.cat)));draw()};row.append(info,b)})}}
+ const al=alerts();if(al.length){const a=card(box,'Оповещения');al.forEach(x=>{const row=a('');row.className='row';const info=make('div');info.append(make('b',x.q),make('small',x.hit||(x.level?`жду закрытия свечи ${x.d>0?'выше':'ниже'} ${fmt(x.level)}`:`жду TP ${fmt(x.tp)} или SL ${fmt(x.sl)}`)));const b=make('button','Убрать','mini');b.onclick=()=>{store.set('l_al',alerts().filter(y=>!(y.q===x.q&&y.cat===x.cat)));draw()};row.append(info,b)})}}
 
 /* Рынок */
 const sorted=()=>Object.keys(all).sort((x,y)=>all[y].turnover24h-all[x].turnover24h);
@@ -257,12 +322,13 @@ async function start(){const c_=cat;$('msg').textContent='Загружаю па�
   $('top').innerHTML='';sorted().slice(0,6).forEach(n=>{const b=make('button',n.slice(0,-4),'chip');b.onclick=()=>pick(n);$('top').append(b)});
   $('msg').textContent=`Загружено пар: ${names.length}`;$('go').disabled=false}
  catch(e){fail(e);const b=make('button','Повторить','go alt');b.onclick=start;$('list').innerHTML='';$('list').append(b)}}
-const reset=()=>{run_id++;$('list').innerHTML='';$('go').disabled=!Object.keys(all).length};
+const reset=()=>{run_id++;chartRef=null;$('list').innerHTML='';$('go').disabled=!Object.keys(all).length};
 IDS.forEach(i=>{const v=store.get('l_'+i);if(v!==undefined)$(i).value=v;$(i).onchange=()=>{store.set('l_'+i,$(i).value);reset()}});
 function setMode(){const f=cat==='linear';$('lev').disabled=!f;if(!f)$('lev').value='1'}
 $('mode').value=cat;setMode();if(store.get('l_fee')===undefined)$('fee').value=cat==='linear'?0.055:0.1;
 $('mode').onchange=()=>{cat=$('mode').value;store.set('l_cat',cat);setMode();$('fee').value=cat==='linear'?0.055:0.1;store.set('l_fee',$('fee').value);all={};reset();$('top').innerHTML='';$('found').innerHTML='';renderPairs();start()};
 $('lev').onchange=reset;
+$('sltp').value=store.get('l_sltp','fix');$('sltp').onchange=()=>{store.set('l_sltp',$('sltp').value);reset()};
 $('go').onclick=run;$('q').onkeydown=e=>{if(e.key==='Enter'&&!$('go').disabled)run()};
 function tab(n){for(const k of ['an','pr','tr','set']){$('t_'+k).hidden=k!==n;$('n_'+k).setAttribute('aria-current',k===n)}scrollTo(0,0)}
 ['an','pr','tr','set'].forEach(k=>$('n_'+k).onclick=()=>tab(k));
